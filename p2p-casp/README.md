@@ -13,6 +13,8 @@ Each of the four core modules implements its own responsibilities:
 - `peer.py`: discovery, heartbeat/RTT and loss estimates, parallel requests, source selection, timeout recovery, chunk validation and map assembly.
 
 The original `python casp.py server|client ...` entry point continues to work.
+[Testing instructions](tests/README.md) cover the unit suite, CLI integration test,
+and Linux packet-capture runs for this layout.
 
 ## Run
 

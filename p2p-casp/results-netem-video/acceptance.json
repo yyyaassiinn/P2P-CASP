@@ -1,0 +1,42 @@
+[
+  {
+    "scenario": "baseline",
+    "run": "run-1",
+    "complete": true,
+    "run_completion_ms": 4662.23663600249,
+    "duplicate_ratio": 0.0,
+    "unimpaired_p2p_share": 0.49604221635883905,
+    "server_pacing_ok": true,
+    "acceptance_passed": true
+  },
+  {
+    "scenario": "loss",
+    "run": "run-1",
+    "complete": true,
+    "run_completion_ms": 7422.684612000012,
+    "duplicate_ratio": 0.011583011583011582,
+    "unimpaired_p2p_share": 0.5636604774535809,
+    "server_pacing_ok": true,
+    "acceptance_passed": true
+  },
+  {
+    "scenario": "delay",
+    "run": "run-1",
+    "complete": true,
+    "run_completion_ms": 6941.368776999298,
+    "duplicate_ratio": 0.0,
+    "unimpaired_p2p_share": 0.8308943089430895,
+    "server_pacing_ok": true,
+    "acceptance_passed": true
+  },
+  {
+    "scenario": "churn",
+    "run": "run-1",
+    "complete": true,
+    "run_completion_ms": 5110.108190001483,
+    "duplicate_ratio": 0.0,
+    "unimpaired_p2p_share": 0.5429553264604811,
+    "server_pacing_ok": true,
+    "acceptance_passed": true
+  }
+]

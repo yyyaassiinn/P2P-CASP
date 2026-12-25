@@ -1,0 +1,6 @@
+{
+  "python": "3.12.3 (main, Nov  6 2024, 18:32:19) [GCC 13.2.0]",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "netem_seed_supported": false,
+  "tc_version": "tc utility, iproute2-6.1.0, libbpf 1.3.0\n"
+}

@@ -1,0 +1,26 @@
+{
+  "peer_id": 4,
+  "duplicate_chunk_count": 0,
+  "corrupt_chunk_count": 0,
+  "p2p_chunks": 164,
+  "server_chunks": 92,
+  "request_timeouts": 0,
+  "signaling_bytes": 16401,
+  "data_payload_bytes": 16384,
+  "sent_bytes": 36968,
+  "received_bytes": 43769,
+  "invalid_packets": 0,
+  "chunks": 256,
+  "verified": true,
+  "completion_time_ms": 5087.8640260016255,
+  "p2p_transfer_ratio": 0.640625,
+  "duplicate_ratio": 0.0,
+  "signaling_overhead": 1.00103759765625,
+  "mean_rtt_per_peer": {
+    "0": 19.356710073663162,
+    "1": 8.828808855134028,
+    "2": 39.905311199254356,
+    "3": 8.70058801305468
+  },
+  "complete_peers": []
+}

@@ -1,3 +1,4 @@
+import errno
 import sys
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ from server import Server
 from peer import Peer
 from run_experiments import run_once
 from analyze_results import analyze, check_pacing
-from linux_netem import validate_run
+from linux_netem import received_chunk_count, validate_run
 
 
 class ProtocolTests(unittest.TestCase):
@@ -140,6 +141,14 @@ class ProtocolTests(unittest.TestCase):
             self.assertFalse(result['success'])
             self.assertIn('process 3 exited with 1', result['errors'])
             self.assertIn('peer 2 was not killed at half completion', result['errors'])
+
+    def test_linux_runner_retries_a_live_log_read(self):
+        log = mock.Mock(spec=Path)
+        packet = json.dumps({'direction': 'receive', 'type': 'CHUNK_DATA', 'chunk': 7})
+        log.read_text.side_effect = [OSError(errno.ENODATA, 'No data available'),
+                                     f'{packet}\n{packet}\n{{']
+        self.assertEqual(received_chunk_count(log), 0)
+        self.assertEqual(received_chunk_count(log), 1)
 
     def test_linux_runner_verifies_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

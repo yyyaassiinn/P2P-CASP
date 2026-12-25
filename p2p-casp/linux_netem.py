@@ -1,5 +1,6 @@
 """Linux-only real tc/netem and tcpdump harness. Run explicitly as root in a test VM."""
 import argparse
+import errno
 import json
 import os
 import platform
@@ -43,6 +44,28 @@ def validate_run(out, scenario, exit_codes, killed, capture_ok):
 
 def command(*args):
     subprocess.run(args, check=True)
+
+
+def received_chunk_count(log_path):
+    """Read a live JSONL log, retrying on the next poll if no data is available."""
+    try:
+        lines = log_path.read_text(encoding='utf-8').splitlines()
+    except FileNotFoundError:
+        return 0
+    except OSError as exc:
+        if exc.errno != errno.ENODATA:
+            raise
+        return 0
+
+    chunks = set()
+    for line in lines:
+        try:
+            event = json.loads(line)
+            if event['direction'] == 'receive' and event['type'] == 'CHUNK_DATA':
+                chunks.add(event['chunk'])
+        except (ValueError, KeyError):
+            pass  # The client may still be writing the last line.
+    return len(chunks)
 
 
 def main():
@@ -111,20 +134,10 @@ def main():
                     processes.append(subprocess.Popen(cmd, cwd=PROJECT, stdout=log, stderr=subprocess.STDOUT))
                 deadline = time.monotonic()+args.duration
                 while time.monotonic() < deadline and any(x.poll() is None for x in processes):
-                    if scenario == 'churn' and not killed:
-                        log_path = out/'packets-2.jsonl'
-                        chunks = set()
-                        if log_path.exists():
-                            for line in log_path.read_text().splitlines():
-                                try:
-                                    event = json.loads(line)
-                                    if event['direction'] == 'receive' and event['type'] == 'CHUNK_DATA':
-                                        chunks.add(event['chunk'])
-                                except (ValueError, KeyError):
-                                    pass
-                        if len(chunks) >= 128:
-                            processes[2].kill()
-                            killed = True
+                    if (scenario == 'churn' and not killed
+                            and received_chunk_count(out/'packets-2.jsonl') >= len(CHUNKS) // 2):
+                        processes[2].kill()
+                        killed = True
                     time.sleep(.02)
                 for proc in processes:
                     proc.wait(timeout=3)
