@@ -1,0 +1,75 @@
+test_baseline_acceptance (test_casp.AcceptanceTests.test_baseline_acceptance) ... ok
+test_churn_acceptance (test_casp.AcceptanceTests.test_churn_acceptance) ... ok
+test_delay_acceptance (test_casp.AcceptanceTests.test_delay_acceptance) ... ok
+test_loss_acceptance (test_casp.AcceptanceTests.test_loss_acceptance) ... ok
+test_bitmap_roundtrip (test_casp.ProtocolTests.test_bitmap_roundtrip) ... ok
+test_corruption_duplicates_and_reordering (test_casp.ProtocolTests.test_corruption_duplicates_and_reordering) ... ok
+test_four_client_baseline (test_casp.ProtocolTests.test_four_client_baseline) ... ok
+test_linux_runner_detects_failure (test_casp.ProtocolTests.test_linux_runner_detects_failure) ... ok
+test_linux_runner_retries_a_live_log_read (test_casp.ProtocolTests.test_linux_runner_retries_a_live_log_read) ... ok
+test_linux_runner_verifies_outputs (test_casp.ProtocolTests.test_linux_runner_verifies_outputs) ... ok
+test_malformed_bitmap_and_out_of_range_chunk (test_casp.ProtocolTests.test_malformed_bitmap_and_out_of_range_chunk) ... ok
+test_pacing_rejects_real_violation_and_legacy_logs (test_casp.ProtocolTests.test_pacing_rejects_real_violation_and_legacy_logs) ... ok
+test_send_timestamp_and_no_catchup_burst (test_casp.ProtocolTests.test_send_timestamp_and_no_catchup_burst) ... ok
+test_server_enforces_rolling_ip_byte_limit (test_casp.ProtocolTests.test_server_enforces_rolling_ip_byte_limit) ... ok
+test_split_roles_and_bootstrap_intervals (test_casp.ProtocolTests.test_split_roles_and_bootstrap_intervals) ... ok
+test_wire_validation (test_casp.ProtocolTests.test_wire_validation) ... ok
+test_split_cli_transfers_and_verifies_the_map (test_processes.ProcessTests.test_split_cli_transfers_and_verifies_the_map) ... ok
+test_peer_retries_the_same_chunk_with_another_source (test_roles.RoleTests.test_peer_retries_the_same_chunk_with_another_source) ... ok
+test_seeder_accepts_legacy_and_batched_requests (test_roles.RoleTests.test_seeder_accepts_legacy_and_batched_requests) ... ok
+test_server_verifies_only_the_expected_map_root (test_roles.RoleTests.test_server_verifies_only_the_expected_map_root) ... ok
+test_tracker_listings_do_not_keep_a_disconnected_peers_bitmap_alive (test_roles.RoleTests.test_tracker_listings_do_not_keep_a_disconnected_peers_bitmap_alive) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 38.853s
+
+OK
+
+# Experiment measurements
+
+Real localhost UDP sockets with seeded application-level impairments; not Linux netem.
+
+| Scenario | Runs passed | Run completion min/median/max (ms) |
+|---|---|---|
+| baseline | 1/1 | 4705.8 / 4705.8 / 4705.8 |
+
+A run completes when the last surviving client gets its final verified chunk.
+Churn excludes the intentionally disconnected peer 2. Full checks are in acceptance.json.
+Linux netem, genuine .pcap evidence, and the final student report remain separate validation tasks.
+
+# Experiment measurements
+
+Real localhost UDP sockets with seeded application-level impairments; not Linux netem.
+
+| Scenario | Runs passed | Run completion min/median/max (ms) |
+|---|---|---|
+| churn | 1/1 | 5616.0 / 5616.0 / 5616.0 |
+
+A run completes when the last surviving client gets its final verified chunk.
+Churn excludes the intentionally disconnected peer 2. Full checks are in acceptance.json.
+Linux netem, genuine .pcap evidence, and the final student report remain separate validation tasks.
+
+# Experiment measurements
+
+Real localhost UDP sockets with seeded application-level impairments; not Linux netem.
+
+| Scenario | Runs passed | Run completion min/median/max (ms) |
+|---|---|---|
+| delay | 1/1 | 7099.6 / 7099.6 / 7099.6 |
+
+A run completes when the last surviving client gets its final verified chunk.
+Churn excludes the intentionally disconnected peer 2. Full checks are in acceptance.json.
+Linux netem, genuine .pcap evidence, and the final student report remain separate validation tasks.
+
+# Experiment measurements
+
+Real localhost UDP sockets with seeded application-level impairments; not Linux netem.
+
+| Scenario | Runs passed | Run completion min/median/max (ms) |
+|---|---|---|
+| loss | 1/1 | 5852.4 / 5852.4 / 5852.4 |
+
+A run completes when the last surviving client gets its final verified chunk.
+Churn excludes the intentionally disconnected peer 2. Full checks are in acceptance.json.
+Linux netem, genuine .pcap evidence, and the final student report remain separate validation tasks.
+

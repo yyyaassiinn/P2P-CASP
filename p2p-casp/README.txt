@@ -20,7 +20,7 @@ See README.md for detailed instructions and MINI_RFC.md for the protocol draft.
 See PROJECT_PROPOSAL.md for the proposal draft; review before submission.
 Fresh independent-process Phase 1 evidence is in results-phase1/.
 
-Five-minute demo video link:
+Five-minute demo video link:https://drive.google.com/file/d/1lFrKyjLUrFXVcwK8rGVCeBgiRXq6b3YJ/view?usp=sharing
 PENDING - replace with the team's actual uploaded video link.
 Set access to "anyone with the link can view" and verify access before submission.
 This missing link means the Phase 1 submission is not yet complete.

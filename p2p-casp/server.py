@@ -3,12 +3,14 @@ import json
 import struct
 from ipaddress import IPv4Address
 
-from casp import UDPNode, parse_args
-from protocol import CHUNKS, ROOT, JOIN, PEERS, BITMAP, COMPLETE, VERIFIED, bitmap
+from casp import UDPNode, SERVER_RATE_BYTES_PER_SECOND, parse_args
+from protocol import (CHUNKS, HASHES, ROOT, JOIN, PEERS, BITMAP, REQUEST, DATA, COMPLETE,
+                      VERIFIED, CAPABILITIES, BATCH_SUPPORT, SERVER_BATCH_SIZE, bitmap)
 
 
 class Server(UDPNode):
-    def __init__(self, bind, output, *, loss=0, delay=0, jitter=0, seed=1, server_bps=6250):
+    def __init__(self, bind, output, *, loss=0, delay=0, jitter=0, seed=1,
+                 server_bps=SERVER_RATE_BYTES_PER_SECOND):
         super().__init__(0, bind, output, loss=loss, delay=delay, jitter=jitter,
                          seed=seed, server_bps=server_bps)
         self.chunks = dict(enumerate(CHUNKS))
@@ -26,6 +28,8 @@ class Server(UDPNode):
             state = self.peers[peer]
             if now-state.get('last_bitmap_advertised', -1e9) >= 2:
                 self.send(BITMAP, addr, bitmap(self.chunks))
+                if not state.get('batching_used'):
+                    self.send(CAPABILITIES, addr, BATCH_SUPPORT)
                 state['last_bitmap_advertised'] = now
             return
 
@@ -35,6 +39,15 @@ class Server(UDPNode):
         if kind == COMPLETE and body == ROOT:
             self.completions.add(peer)
             self.send(VERIFIED, addr, ROOT)
+        elif kind == REQUEST and 4 <= len(body) <= 2*SERVER_BATCH_SIZE and len(body) % 2 == 0:
+            chunks = [chunk for chunk, in struct.iter_unpack('!H', body)]
+            key = (peer, seq)
+            if key not in self.seen_requests and all(chunk in self.chunks for chunk in chunks):
+                self.seen_requests[key] = now
+                state['batching_used'] = True
+                records = b''.join(struct.pack('!H', chunk) + HASHES[chunk][:16] + self.chunks[chunk]
+                                   for chunk in chunks)
+                self.send(DATA, addr, records, seq)
         else:
             self.handle_shared_message(kind, seq, peer, body, addr, now, state)
 

@@ -7,22 +7,33 @@ import math
 import statistics
 from pathlib import Path
 
+from casp import IPV4_UDP_HEADER_BYTES, ONE_SECOND_NS, SERVER_RATE_BYTES_PER_SECOND
 
-def check_pacing(events, rate=6250):
-    """Use the send instant, never a timestamp taken later by the logger.
 
-    Old logs without send timestamps cannot establish pacing compliance.
-    """
+def check_pacing(events, rate=SERVER_RATE_BYTES_PER_SECOND):
+    """Check the IPv4 byte budget and spacing using actual send timestamps."""
     previous = None
     count = 0
+    window = collections.deque()
+    window_bytes = 0
     for event in events:
         if event['direction'] != 'send':
             continue
         stamp = event.get('send_monotonic_ns')
-        if not isinstance(stamp, int) or event.get('rate_limit_bps') != rate:
+        ip_bytes = event.get('outbound_ip_bytes')
+        if not isinstance(stamp, int) or not isinstance(ip_bytes, int) or event.get('rate_limit_bps') != rate:
             return None
-        if previous is not None and stamp-previous < math.ceil(event['bytes']*1_000_000_000/rate):
+        if ip_bytes != event['bytes'] + IPV4_UDP_HEADER_BYTES or ip_bytes <= IPV4_UDP_HEADER_BYTES:
             return False
+        if previous is not None and stamp-previous < math.ceil(ip_bytes*ONE_SECOND_NS/rate):
+            return False
+        while window and stamp-window[0][0] >= ONE_SECOND_NS:
+            _, expired_bytes = window.popleft()
+            window_bytes -= expired_bytes
+        window_bytes += ip_bytes
+        if window_bytes > rate:
+            return False
+        window.append((stamp, ip_bytes))
         previous = stamp
         count += 1
     return True if count >= 2 else None

@@ -105,20 +105,44 @@ class ProtocolTests(unittest.TestCase):
                     mock.patch.object(node, 'event', side_effect=slow_log):
                 node.flush(float('inf'))
                 self.assertEqual(len(node.queue), 1)
-                clock[0] = 100_000_000_000 + math.ceil(13*1_000_000_000/6250)
+                clock[0] = 100_000_000_000 + math.ceil(41*1_000_000_000/6250)
                 node.flush(float('inf'))
                 self.assertFalse(node.queue)
             events = [json.loads(line) for line in Path(tmp, 'packets-0.jsonl').read_text().splitlines()]
             self.assertTrue(check_pacing(events))
             self.assertEqual(events[0]['send_monotonic_ns'], 100_000_000_000)
+            self.assertEqual(events[0]['outbound_ip_bytes'], 41)
 
     def test_pacing_rejects_real_violation_and_legacy_logs(self):
         first = dict(direction='send', send_monotonic_ns=1_000_000_000,
-                     bytes=100, rate_limit_bps=6250, elapsed=0)
+                     bytes=100, outbound_ip_bytes=128, rate_limit_bps=6250, elapsed=0)
         second = dict(first, send_monotonic_ns=1_001_000_000, elapsed=10)
         self.assertFalse(check_pacing([first, second]))
         self.assertIsNone(check_pacing([dict(direction='send', elapsed=0, bytes=100)]))
+        self.assertIsNone(check_pacing([{key: value for key, value in first.items() if key != 'outbound_ip_bytes'}]))
         self.assertIsNone(check_pacing([]))
+
+    def test_server_enforces_rolling_ip_byte_limit(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+            node = Server(('127.0.0.1', 0), tmp, server_bps=100)
+            resources.callback(node.sock.close)
+            resources.callback(node.log.close)
+            for _ in range(3):
+                node.send(protocol.HEARTBEAT, ('127.0.0.1', 12345), b'\x01')
+            clock = [1_000_000_000]
+            with mock.patch('casp.time.monotonic_ns', side_effect=lambda: clock[0]):
+                for stamp in (1_000_000_000, 1_410_000_000, 1_820_000_000):
+                    clock[0] = stamp
+                    node.flush(float('inf'))
+                self.assertEqual(len(node.queue), 1)
+                clock[0] = 2_000_000_000
+                node.flush(float('inf'))
+                self.assertFalse(node.queue)
+            events = [json.loads(line) for line in Path(tmp, 'packets-0.jsonl').read_text().splitlines()]
+            self.assertTrue(check_pacing(events, rate=100))
+            events[-1]['send_monotonic_ns'] = 1_820_000_000
+            self.assertFalse(check_pacing(events, rate=100))
 
     def test_malformed_bitmap_and_out_of_range_chunk(self):
         from contextlib import ExitStack
@@ -145,10 +169,12 @@ class ProtocolTests(unittest.TestCase):
     def test_linux_runner_retries_a_live_log_read(self):
         log = mock.Mock(spec=Path)
         packet = json.dumps({'direction': 'receive', 'type': 'CHUNK_DATA', 'chunk': 7})
+        batch = json.dumps({'direction': 'receive', 'type': 'CHUNK_DATA', 'chunk': 7,
+                            'chunks': [7, 9, 11]})
         log.read_text.side_effect = [OSError(errno.ENODATA, 'No data available'),
-                                     f'{packet}\n{packet}\n{{']
+                                     f'{packet}\n{batch}\n{{']
         self.assertEqual(received_chunk_count(log), 0)
-        self.assertEqual(received_chunk_count(log), 1)
+        self.assertEqual(received_chunk_count(log), 3)
 
     def test_linux_runner_verifies_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

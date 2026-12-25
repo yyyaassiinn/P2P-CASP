@@ -23,14 +23,15 @@ peer-side discovery, recovery and assembly (`peer.py`).
 The tracker (ID 0) registers endpoints, advertises active clients, supplies missing
 initial chunks under a shared throttle, and checks final map-root declarations.
 Clients discover each other via tracker responses and exchange chunks directly.
-Tracker entries older than two seconds are excluded from listings. Clients stop
-scheduling against a peer after one second without an authenticated-by-endpoint
-message; existing requests still expire within 500 ms. No cryptographic identity
-authentication is claimed.
+Tracker entries older than two seconds are excluded from listings. After one
+second without traffic from a known endpoint, a client clears that endpoint's
+chunk bitmap. Tracker listings introduce endpoints without refreshing their
+direct-traffic timer. A fresh CHUNK_BITMAP is required to advertise availability
+again. Existing requests still expire within 500 ms.
 
 ```text
 Client -> Tracker: JOIN
-Tracker -> Client: PEERS, CHUNK_BITMAP
+Tracker -> Client: PEERS, CHUNK_BITMAP [and CAPABILITIES]
 Client <-> Peers:  PEER_HEARTBEAT, CHUNK_BITMAP
 Client -> Source: CHUNK_REQ(index)
 Source -> Client: CHUNK_DATA(index, fingerprint, bytes)
@@ -54,7 +55,7 @@ All integers are unsigned and network byte order. Header packing: `!2sBBIHH`.
 | 0 | Protocol_ID | 2 | ASCII AC (0x4143) |
 | 2 | Version | 1 | 1 |
 | 3 | Message_Type | 1 | Values below |
-| 4 | Sequence_Num | 4 | Sender sequence; responses echo requests |
+| 4 | Sequence_Num | 4 | Sender sequence; DATA and heartbeat replies echo requests |
 | 8 | Peer_ID | 2 | 0=tracker, 1..65535=client |
 | 10 | Payload_Length | 2 | Exact body length, excluding 12-byte header |
 
@@ -64,10 +65,11 @@ All integers are unsigned and network byte order. Header packing: `!2sBBIHH`.
 | PEERS | 2 | Repeated `!H4sH`: ID, IPv4 bytes, port (8 bytes/entry) |
 | PEER_HEARTBEAT | 3 | One byte: 0=probe, 1=reply |
 | CHUNK_BITMAP | 4 | 32 bytes; bit i is byte i//8, mask 1<<(i%8) |
-| CHUNK_REQ | 5 | `!H` chunk index |
-| CHUNK_DATA | 6 | `!H` index, 16-byte hash prefix, 64-byte chunk |
+| CHUNK_REQ | 5 | One `!H` chunk index, or two to six concatenated indices for a seeder that advertises batching |
+| CHUNK_DATA | 6 | One record per requested chunk in request order, each containing a `!H` index, 16-byte hash prefix and 64-byte chunk |
 | MAP_COMPLETE | 7 | 32-byte map root |
 | VERIFIED | 8 | 32-byte expected map root |
+| CAPABILITIES | 9 | Seeder advertisement, byte `01` enables requests of up to six chunks |
 
 The full SHA-256 hash must match the manifest even though the wire fingerprint is
 truncated to 128 bits. Index is a compact manifest address, never a substitute for
@@ -83,14 +85,23 @@ bitmaps are discarded. Non-tracker endpoints must already appear in the peer tab
 
 ## 4. Communication Procedures
 
-JOIN retries every 100 ms until the tracker responds, then every 750 ms,
-both discovering new peers and refreshing the lease. The shorter bootstrap retry
+JOIN retries every 100 ms until the tracker responds. It runs every 750 ms during
+discovery and every 1.5 seconds once a client has learned three other peer endpoints.
+These messages discover new peers and refresh the lease. The shorter bootstrap retry
 avoids a 750 ms stall if the first JOIN precedes server readiness or is lost.
 Clients broadcast their complete bitmap every 150 ms to live peers. The server's
 unchanging full bitmap is sent on the first JOIN, then on a JOIN at least two
-seconds after its previous advertisement. Heartbeat probes repeat every 250 ms
-to other clients and every 750 ms to the server; a reply echoes its sequence. Clients maintain up to
-twelve concurrent requests, at most four per peer and one to the initial seeder.
+seconds after its previous advertisement. The bitmap is followed by a batching
+capability advertisement until that client has sent a batch request. Heartbeat
+probes repeat every 250 ms to other clients. Server probes are spaced at least
+750 ms apart and skip the tracker when it responded within the last 500 ms.
+A reply echoes its sequence. A client keeps up to twelve
+chunks outstanding, at most four per peer, and one seeder request containing up
+to six chunks. The client batches seeder requests when it has measured a mean RTT
+of 62.5 ms or less to a currently active peer. This favors clients that can relay
+the seeded chunks quickly. Clients use single-chunk requests until they receive
+the capability advertisement and have a measured fast path. Each returned record
+is checked independently.
 Received valid chunks are placed in an index-keyed dictionary, so arrival order
 does not affect assembly. Already owned chunks increment a duplicate counter and
 are discarded. Once all chunks pass SHA-256 checks, clients concatenate them in
@@ -121,24 +132,28 @@ tiles. These are design choices for this implementation; novelty relative to all
 published protocols is not claimed. Unlike a full BitTorrent client, there is no
 TCP stream, tit-for-tat, external torrent manifest or complex piece negotiation.
 
-The server serializes all outbound datagrams against 6250 application bytes/sec.
-The actual-send guard prevents catch-up bursts after scheduler stalls. It is
-deliberately burst-free, so any interval is bounded by rate*duration plus at most
-one packet due to packetized transmission. Budget includes every 12-byte header
-and every server control message; excludes IP/UDP headers. Real byte accounting
-should be checked in captures against the instructor's interpretation of 50 kbps.
+The server spaces its outbound datagrams using their IPv4 lengths. It keeps
+actual send timestamps and refuses a send that would exceed 6,250 bytes
+(50 kbps) in the current rolling one-second interval. The accounting includes
+all server traffic, the custom header, 20 bytes of IPv4 and 8 bytes of UDP.
+Seeder batching spreads per-datagram overhead across up to six chunk records.
 
 ## 6. Experimental Evaluation Plan
 
-Use `python run_experiments.py --scenario all --runs 5`. Each run starts a fresh
+Use `python run_experiments.py --scenario all --runs 5` for portable tests. Each run starts a fresh
 tracker and four clients, with seeds 361..365. Scenarios are baseline, 5% outbound
 loss on all endpoints, outbound 100 ms delay with Gaussian 20 ms jitter on peers
 1/2, and silent peer-2 departure at approximately 128 verified chunks. Threads
 use independent sockets; this is not a simulated packet transport. Impairments
 are simulated before socket transmission and labeled as such in run metadata.
 
-For genuine netem and captures, run `sudo python3 linux_netem.py --runs 5` in a
-clean Linux VM. Exact tc commands are in that script. It saves tcpdump captures
+For genuine netem and captures, run the Linux harness in an isolated namespace:
+
+```sh
+sudo unshare --net -- python3 -B linux_netem.py --loopback-up --runs 5 --output results-netem-reproduction
+```
+
+Exact scenario commands are in `linux_netem.py`. It saves tcpdump captures
 for every repetition. Churn uses an actual process kill. Windows tests use the
 portable harness. The Linux runner checks exit codes, survivor metrics, map bytes
 and capture readability; completion and acceptance checks are recorded separately.
@@ -165,26 +180,37 @@ P2P deliveries, using received packet logs; completion alone is insufficient.
 
 ## 7. Example Use Case Walkthrough
 
-Peer 1 registers and learns peers 2..4. It obtains tile 0 from the server, broadcasts
-its bitmap, and serves tile 0 when peer 3 requests it. In parallel it fetches tile 1
-from peer 2. If that request disappears, its 500 ms deadline expires; peer 2 enters
-tile-1 cooldown and another advertised source is chosen. A delayed original copy
-is checked against SHA-256, then suppressed if a valid copy already arrived.
-After 256 tiles, the client writes map-1.bin and declares ROOT. The server echoes
-VERIFIED. Actual timestamped examples are in results/*/run-*/packets-*.jsonl;
-pcap excerpts must be taken from genuine Linux captures after running that harness.
+The historical 5% loss trace is `results-netem-refactor/loss/run-1/trace.pcap`. In frame
+93 at 0.306281 s, client 1 (UDP port 9101) requests chunk 6 from client 2
+(9102), sequence 15. In frame 281 at 0.802958 s, client 1 requests chunk 6 from
+client 3 (9103), sequence 45. Client 3 returns CHUNK_DATA in frame 282 at
+0.806636 s, with sequence 45 and chunk index 6. The trace shows a successful
+source change after about half a second. The matching packet log records the
+response arrival. Client 1 continues until it verifies 256 chunks, writes the
+map, and exchanges MAP_COMPLETE and VERIFIED with the tracker.
+
+Wireshark display filter:
+
+```text
+frame.number == 93 || frame.number == 281 || frame.number == 282
+```
+
+For the revised implementation, the bitmap replay records client 2 expiring at
+1.00 s, a request rerouting to client 3, and availability returning only after a
+fresh bitmap. The two Windows captures each peak at 49.984 kbps at the IPv4 layer.
+The capture windows and replay details are in `results-bandwidth-churn/verification.txt`.
 
 ## 8. Limitations & Future Work
 
 No encryption, malicious-peer protection, NAT traversal, dynamic external-file
 manifest, fair congestion control, or explicit choke wire message. A dropped or
-nonresponsive source is handled through expiry/cooldown. Loss and delay need real
-netem verification on the intended grading host, even when WSL results are available.
+nonresponsive source is handled through expiry/cooldown. The 20 WSL2 trials cover the historical implementation. The revised code passes
+the portable suite and has separate Windows IP-level captures. A fresh Linux
+impairment run awaits recovery of the WSL2 environment.
 The simulated churn closes an endpoint instead of killing a
 process; Linux testing covers hard kill. All peers share the trusted synthetic
 manifest and tracker. The final root declaration cannot prove a remote peer holds
-the map. A peer with a reused ID/address during a session is unsupported. Cross-platform
-portability follows standard APIs but still needs execution on the Linux testbed.
+the map. A peer with a reused ID/address during a session is unsupported. The revised portable test suite ran on Windows.
 The current timeout may cause duplicates on paths slower than 500 ms, as imposed
 by the project's TTL. Adaptive bitmap delta compression and authenticated
 manifests would be useful future work.

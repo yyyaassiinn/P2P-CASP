@@ -53,6 +53,9 @@ The portable runner simulates outbound loss (5% on all nodes), outbound asymmetr
 delay (100 +/- 20 ms on peers 1 and 2), and abrupt endpoint departure at half completion.
 The churn simulation closes peer 2's socket without sending departure notification;
 the Linux harness instead kills its process. These are explicitly separate from netem.
+Other clients clear its advertised chunk bitmap after one second without traffic
+from that endpoint. A tracker listing can introduce an endpoint but does not reset
+the direct-traffic timeout or restore an expired bitmap.
 
 On a clean Linux test VM with iproute2 and tcpdump installed:
 
@@ -91,19 +94,31 @@ Use Wireshark display filter `udp && udp.payload[0:2] == 41:43` for Atlas packet
 The JSONL logs record packet type, sequence, peer, timestamp, address, length and chunk.
 Logs include simulated drops separately from actual sends. There are no invented pcaps.
 
+### Revised bandwidth and churn evidence
+
+The result files in `results-netem-refactor/` are the historical Linux batch, before
+IP-header accounting and bitmap expiration. The revised checkout passes 21 tests.
+Two fresh Windows loopback captures each peak at 6,248 IP bytes in one second
+(49.984 kbps). See [the verification log](results-bandwidth-churn/verification.txt)
+for the exact capture windows and the replay showing the expired bitmap and retry.
+A new Linux run awaits recovery of the WSL environment.
+
 ## Scope and remaining submission work
 
 See [MINI_RFC.md](MINI_RFC.md) for the wire specification, algorithms, FSM and limitations.
 The deterministic 64x64 map has 256 tiles of 4x4 cells; each cell is four bytes.
-This gives 64-byte chunks and a 16 KiB map. Chunk size is deliberately small enough
-to meet the bootstrap bandwidth constraint; this is a map prototype, not a general
-large-file transfer tool. The server paces every outbound application datagram at
-6,250 bytes/s (50,000 bits/s); IP/UDP link overhead is not included in that budget.
+This gives 64-byte chunks and a 16 KiB map. The server limits its outbound traffic
+to 6,250 bytes (50,000 bits) in any rolling one-second interval. Every datagram
+counts its application bytes, 20-byte IPv4 header and 8-byte UDP header. The seeder
+advertises support for requests of up to six chunks per datagram to spread this
+overhead across chunks. The single-chunk request and response are still supported.
 
 Review measured acceptance criteria in the generated data; completion alone does
 not prove the asymmetric transfer-share target. Pacing is checked using integer
-monotonic timestamps recorded immediately after actual socket sends. Old logs
-without this field cannot establish pacing compliance and need rerunning.
+monotonic timestamps and IP byte counts recorded immediately after actual socket
+sends. Earlier application-only logs cannot establish the IP-level limit. To
+check a new capture, filter for `ip && udp.srcport == 9000` in Wireshark and use
+the IP total length field (`ip.len`) for the one-second byte total.
 The server now refreshes its unchanging bitmap less often and clients probe the
 server less often, reserving more of the limited bandwidth for data.
 The implementation is a starting

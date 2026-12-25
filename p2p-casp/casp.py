@@ -7,18 +7,26 @@ import random
 import socket
 import struct
 import time
+from collections import deque
 from pathlib import Path
 
 from protocol import (
     HEADER, MAGIC, VERSION, JOIN, PEERS, HEARTBEAT, BITMAP, REQUEST, DATA,
     COMPLETE, VERIFIED, NAMES, COUNT, CHUNK_SIZE, MAX_PACKET,
-    CHUNKS, HASHES, ROOT, packet, unpack, bitmap, indices,
+    CHUNKS, HASHES, ROOT, DATA_RECORD_SIZE, packet, unpack, bitmap, indices,
 )
+
+IPV4_UDP_HEADER_BYTES = 28
+SERVER_RATE_BYTES_PER_SECOND = 6250
+ONE_SECOND_NS = 1_000_000_000
+PEER_IDLE_SECONDS = 1
 
 
 class UDPNode:
     def __init__(self, peer_id, bind, output, tracker=None, loss=0, delay=0, jitter=0,
-                 seed=1, server_bps=6250):
+                 seed=1, server_bps=SERVER_RATE_BYTES_PER_SECOND):
+        if server_bps <= 0:
+            raise ValueError('Server rate must be positive')
         self.id, self.tracker = peer_id, tracker
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(bind)
@@ -28,9 +36,10 @@ class UDPNode:
         self.log = (self.output / f'packets-{peer_id}.jsonl').open('w', encoding='utf-8', buffering=1)
         self.rng = random.Random(seed + peer_id)
         self.loss, self.delay, self.jitter = loss, delay/1000, jitter/1000
-        self.rate = server_bps
-        self.next_send = 0.
+        self.rate = min(server_bps, SERVER_RATE_BYTES_PER_SECOND)
         self.last_actual_send_ns = None
+        self.sent_window = deque()
+        self.sent_window_bytes = 0
         self.queue, self.serial, self.seq = [], 0, 0
         self.peers = {}
         self.chunks = {}
@@ -49,6 +58,10 @@ class UDPNode:
             meta = dict(type=NAMES[kind], sequence=seq, peer_id=peer, payload_length=len(body))
             if kind in (REQUEST, DATA) and len(body) >= 2:
                 meta['chunk'] = struct.unpack_from('!H', body)[0]
+                record_size = 2 if kind == REQUEST else DATA_RECORD_SIZE
+                if len(body) > record_size and len(body) % record_size == 0:
+                    meta['chunks'] = [struct.unpack_from('!H', body, offset)[0]
+                                      for offset in range(0, len(body), record_size)]
         except ValueError:
             meta = dict(type='INVALID')
         self.log.write(json.dumps(dict(timestamp=time.time(), elapsed=time.monotonic()-self.started,
@@ -61,19 +74,22 @@ class UDPNode:
         raw = packet(kind, seq, self.id, body)
         now = time.monotonic()
         due = now + max(0, self.delay + self.rng.gauss(0, self.jitter))
-        if self.id == 0:
-            # Paced, burst-free budget across every server UDP datagram.
-            due = max(due, self.next_send) + len(raw)/self.rate
-            self.next_send = due
         self.serial += 1
         heapq.heappush(self.queue, (due, self.serial, raw, addr))
         return seq
 
+    def server_can_send(self, ip_bytes, now_ns):
+        while self.sent_window and now_ns-self.sent_window[0][0] >= ONE_SECOND_NS:
+            _, expired_bytes = self.sent_window.popleft()
+            self.sent_window_bytes -= expired_bytes
+        spacing_ns = math.ceil(ip_bytes*ONE_SECOND_NS/self.rate)
+        return (self.sent_window_bytes + ip_bytes <= self.rate
+                and (self.last_actual_send_ns is None or now_ns-self.last_actual_send_ns >= spacing_ns))
+
     def flush(self, now):
         while self.queue and self.queue[0][0] <= now:
-            spacing_ns = math.ceil(len(self.queue[0][2])*1_000_000_000/self.rate)
-            if (self.id == 0 and self.last_actual_send_ns is not None
-                    and time.monotonic_ns()-self.last_actual_send_ns < spacing_ns):
+            ip_bytes = len(self.queue[0][2]) + IPV4_UDP_HEADER_BYTES
+            if self.id == 0 and not self.server_can_send(ip_bytes, time.monotonic_ns()):
                 break
             _, _, raw, addr = heapq.heappop(self.queue)
             if self.rng.random() < self.loss:
@@ -84,7 +100,11 @@ class UDPNode:
                 sent_ns = time.monotonic_ns()
                 self.last_actual_send_ns = sent_ns
                 self.stats['sent_bytes'] += len(raw)
+                if self.id == 0:
+                    self.sent_window.append((sent_ns, ip_bytes))
+                    self.sent_window_bytes += ip_bytes
                 self.event('send', raw, addr, send_monotonic_ns=sent_ns,
+                           outbound_ip_bytes=ip_bytes,
                            rate_limit_bps=self.rate if self.id == 0 else None)
             except OSError as exc:
                 self.event('send_error', raw, addr, error=str(exc))
@@ -95,8 +115,8 @@ class UDPNode:
         if peer not in self.peers:
             self.peers[peer] = dict(addr=addr, seen=now, bits=set(), rtt=.05,
                                     rtt_sum=0., rtt_count=0, loss=0.)
-        elif self.peers[peer]['addr'] == addr:
-            self.peers[peer]['seen'] = now
+        else:
+            self.accept_sender(peer, addr, now)
 
     def handle(self, raw, addr, now):
         kind, seq, peer, body = unpack(raw)
@@ -109,6 +129,8 @@ class UDPNode:
         state = self.peers.get(peer)
         if state is None or state['addr'] != addr:
             return None
+        if now-state['seen'] >= PEER_IDLE_SECONDS:
+            state['bits'].clear()
         state['seen'] = now
         return state
 
@@ -172,7 +194,7 @@ class UDPNode:
 
 
 def Node(peer_id, bind, output, tracker=None, loss=0, delay=0, jitter=0,
-         seed=1, server_bps=6250):
+         seed=1, server_bps=SERVER_RATE_BYTES_PER_SECOND):
     """Compatibility factory for existing callers and experiment tests."""
     if peer_id == 0:
         from server import Server

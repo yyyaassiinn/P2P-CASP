@@ -1,0 +1,29 @@
+Atlas-CASP bandwidth and disconnected-peer evidence
+
+Bandwidth method: from the saved Windows loopback captures, sum the IPv4 total length
+(ip.len, including IPv4 and UDP headers) for server datagrams in each rolling one-second window.
+The limit is 6,250 bytes, or 50.000 kbps.
+
+verified-baseline-1.pcapng
+  Server UDP source port: 54926
+  Captured datagrams: 141
+  Peak: 6,248 IP bytes in one second (49.984 kbps)
+  Peak frames: 28 through 66, from 0.437924 s through 1.434018 s
+  Wireshark filter: frame.number >= 28 && frame.number <= 66
+  SHA-256 of copied capture: 23351cb42a7a313c24dec7674ff4cc3651ea564dab19c0914f389817c756a124
+
+verified-baseline-2.pcapng
+  Server UDP source port: 57105
+  Captured datagrams: 140
+  Peak: 6,248 IP bytes in one second (49.984 kbps)
+  Peak frames: 30 through 68, from 0.469372 s through 1.465575 s
+  Wireshark filter: frame.number >= 30 && frame.number <= 68
+  SHA-256 of copied capture: 54309b63d6e1c325e73bf975495d3130852d3f9aab26674293309995acd77c81
+
+Disconnected bitmap replay using the current Peer implementation
+Times are injected to exercise the timeout deterministically. A tracker listing arrives at 0.99 s.
+  0.00 s: client 2 advertises chunks [9].
+  0.99 s: tracker lists client 2, whose last direct packet stays at 0.00 s.
+  1.00 s: client 2 bitmap is []. Chunk 9 is requested from client 3.
+  1.10 s: a heartbeat arrives. Client 2's bitmap is still [].
+  1.20 s: a fresh bitmap restores chunks [9] for client 2.

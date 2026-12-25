@@ -62,7 +62,7 @@ def received_chunk_count(log_path):
         try:
             event = json.loads(line)
             if event['direction'] == 'receive' and event['type'] == 'CHUNK_DATA':
-                chunks.add(event['chunk'])
+                chunks.update(event.get('chunks') or (event['chunk'],))
         except (ValueError, KeyError):
             pass  # The client may still be writing the last line.
     return len(chunks)
